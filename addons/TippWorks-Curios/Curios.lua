@@ -7,7 +7,7 @@ local TW = TippWorks
 
 -- The running version. WoW only re-reads the .toc on a full restart, so the
 -- number lives here too. Bump both together.
-ns.VERSION = "1.1.0"
+ns.VERSION = "1.1.1"
 ns.Log, ns.Guard, ns.Print = TW.Log, TW.Guard, TW.Printer("Curios")
 
 -- Delve pickups tracked on the panel (matched against map marker names,
@@ -67,6 +67,18 @@ local function InLabyrinth()
 end
 local function Ignored(vid)
     return vid and (IGNORED_VIGNETTES[vid] or LABYRINTH_IGNORED[vid] and InLabyrinth()) and true or false
+end
+-- The east pile in Chamber of Rites (where the fire/frozen masks are): seven 5482s at the
+-- same spots every run that are never a curiosity, not even after the boss (5 runs,
+-- Nov 5-15 2026: none picked up). The west pile (37.9-39.0, 80.8-82.6) is real.
+local LAB_DECOYS = { { 0.494, 0.830 }, { 0.499, 0.840 }, { 0.495, 0.823 }, { 0.500, 0.814 },
+    { 0.512, 0.821 }, { 0.513, 0.827 }, { 0.507, 0.841 } }
+local function LabDecoy(x, y)
+    if not (x and y and InLabyrinth()) then return false end
+    for _, d in ipairs(LAB_DECOYS) do
+        if math.abs(x - d[1]) <= LAB_DRIFT and math.abs(y - d[2]) <= LAB_DRIFT then return true end
+    end
+    return false
 end
 -- A curiosity listed from such a marker (saved before 1.0.14, or sent by a party member on 1.0.13).
 local function LabyrinthGhost(key)
@@ -240,7 +252,7 @@ local function DropLabyrinthGhosts()
     local order, dropped = {}, 0
     for _, k in ipairs(run.order) do
         local it = run.items[k]
-        if LabyrinthGhost(k) and not it.confirmed and not next(it.looted or {}) then
+        if (LabyrinthGhost(k) or LabDecoy(it.x, it.y)) and not it.confirmed and not next(it.looted or {}) then
             run.items[k] = nil; dropped = dropped + 1
         else
             order[#order + 1] = k
@@ -566,6 +578,8 @@ local function Scan()
             local known = not Ignored(vid) and VIGNETTE_KINDS[vid]
             if vid and db.dundunVignettes[vid] then
                 Track("dundun", DUNDUN, DUNDUN, pos)
+            elseif known and LabDecoy(pos.x, pos.y) then
+                -- not a curiosity (see LAB_DECOYS)
             elseif known and InLabyrinth() then
                 local m = labMarks[guid]
                 if not m then
@@ -1394,6 +1408,7 @@ local function OnAddonMessage(prefix, msg, _, sender)
     end
     x, y, map = tonumber(x), tonumber(y), tonumber(map)
     if not (key and x and y and map) then return end
+    if kind ~= PICKUP and LabDecoy(x, y) then return end -- an older version listed a decoy
     local it, new = AddItem(key, kind, name, map, x, y)
     if new then it.via = who end
     if new and kind == PICKUP then it.present = false end

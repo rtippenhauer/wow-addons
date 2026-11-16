@@ -9,7 +9,8 @@ also tracks who has picked up which one.
   name, usually up close, the row takes it.
 - **Labyrinth of Kindo'jan:** the game hides its curiosity markers' names, so a nameless curiosity
   marker there is listed (and shared with your group) once it has stayed in one spot for a few seconds.
-  The ones that move around aren't curiosities and are dropped.
+  The ones that move around aren't curiosities and are dropped, and so are the markers on the
+  east pile in Chamber of Rites (the mask room), which are never lootable.
 - **Pickups the game never showed:** if you get a Boon with no known curiosity nearby, the addon
   adds a **Curiosity (picked up)** row where you stood, so your count stays right. It is shared with
   your group: each player gets their own copy, so the row shows them where to find theirs.
