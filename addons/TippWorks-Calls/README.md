@@ -19,7 +19,7 @@ Silvermoon, the waypoint goes to the zone's portal first. Click again once you'r
 | Command | What it does |
 |---|---|
 | `/tw calls` | Show or hide the list |
-| `/tw calls list` | Print every Call's status in chat |
+| `/tw calls list` | Print every Call's status in chat, with its quest id; for a Call in your log that isn't done yet, its objectives as the quest log shows them (also in the row's tooltip) |
 | `/tw share group` / `say` / `guild` / `self` | Where a row click shares the spot (shared with Vault's Bountiful tab) |
 | `/tw portal <zone>` | Standing on a portal in Silvermoon, save its spot for all your characters |
 | `/tw map` | Re-find the zone maps if a waypoint fails |

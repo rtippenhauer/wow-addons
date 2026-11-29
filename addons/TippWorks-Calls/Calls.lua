@@ -7,7 +7,7 @@ local TW = TippWorks
 
 -- The running version. WoW only re-reads the .toc on a full restart, so the
 -- number lives here too. Bump both together.
-ns.VERSION = "1.0.0"
+ns.VERSION = "1.0.1"
 local Print = TW.Printer("Calls")
 
 -- All ten Delver's Call quest ids; matched to delves by their in-game title.
@@ -104,11 +104,26 @@ local function Status(d)
     end
     if inLog then
         if C_QuestLog.IsComplete(id) then
-            return UnitLevel("player") >= TW.CALL_HOLD_LEVEL and "ready" or "hold"
+            return UnitLevel("player") >= TW.CALL_HOLD_LEVEL and "ready" or "hold", id
         end
-        return "inlog"
+        return "inlog", id
     end
-    return "todo"
+    return "todo", id
+end
+
+-- The quest's objectives as the game shows them in the quest log ("Delve completed 0/1"),
+-- green when finished. Empty when the quest isn't in your log.
+local function Objectives(id)
+    local out = {}
+    if not (id and C_QuestLog.GetLogIndexForQuestID(id)) then return out end
+    for _, o in ipairs(C_QuestLog.GetQuestObjectives(id) or {}) do
+        local text = o.text
+        if not text or text == "" then
+            text = ("%s %d/%d"):format(o.type or "objective", o.numFulfilled or 0, o.numRequired or 0)
+        end
+        out[#out + 1] = (o.finished and "|cff33ff33" or "|cffffd100") .. text .. "|r"
+    end
+    return out
 end
 
 -- Each Call is three steps; the status names the NEXT one.
@@ -169,7 +184,15 @@ local function PrintCalls()
     ResolveIds()
     ScanLog()
     local label = { done = "TURNED IN", ready = "LOG (turn in now)", hold = "LOG (holding)", inlog = "in log, not done", todo = "NEEDED" }
-    for _, d in ipairs(DELVES) do Print(("%s - %s"):format(label[Status(d)] or "?", d.name)) end
+    for _, d in ipairs(DELVES) do
+        local st, id = Status(d)
+        Print(("%s - %s%s"):format(label[st] or "?", d.name, id and (" |cff888888(quest %d)|r"):format(id) or ""))
+        if st == "inlog" then
+            local objs = Objectives(id)
+            for _, o in ipairs(objs) do Print("    " .. o) end
+            if #objs == 0 then Print("    |cff888888the game lists no objectives for it|r") end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -208,7 +231,13 @@ local function DelveRow(parent, d)
         if fp then GameTooltip:AddLine("Closest flight: " .. fp .. (yards and (" (~%d yd)"):format(yards) or ""), 1, 1, 1) end
         if d.note then GameTooltip:AddLine(d.note, 0.8, 0.8, 0.8, true) end
         ScanLog()
-        local st = Status(d)
+        local st, id = Status(d)
+        local objs = Objectives(id)
+        if #objs > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Quest objectives:", 0.4, 0.8, 1)
+            for _, o in ipairs(objs) do GameTooltip:AddLine("  " .. o, 1, 1, 1, true) end
+        end
         local function step(done, text) GameTooltip:AddLine((done and "|cff33ff33[x]|r " or "|cff888888[ ]|r ") .. text, 1, 1, 1, true) end
         GameTooltip:AddLine(" ")
         step(st ~= "todo", "1. Pick up the Call" .. (d.inside and " (inside the delve)" or ""))
