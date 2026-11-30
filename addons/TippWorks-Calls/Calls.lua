@@ -7,7 +7,7 @@ local TW = TippWorks
 
 -- The running version. WoW only re-reads the .toc on a full restart, so the
 -- number lives here too. Bump both together.
-ns.VERSION = "1.0.1"
+ns.VERSION = "1.1.0"
 local Print = TW.Printer("Calls")
 
 -- All ten Delver's Call quest ids; matched to delves by their in-game title.
@@ -46,7 +46,7 @@ local DELVES = {
     -- They still appear on TippWorks-Vault's Bountiful tab (read live from the map).
 }
 
-local WIDTH, ROW_H = 350, 18
+local WIDTH, ROW_H, COL_W = 350, 18, 36
 local db, win
 local items = {}
 
@@ -136,8 +136,110 @@ local STATUS = {
 }
 
 ---------------------------------------------------------------------------
+-- Party sync: everyone with the addon sends where they are on all ten Calls,
+-- so the list has a column per party member and a click sends them on.
+-- "S|<level>|<one letter per Call, in DELVES order>" = my status; "Q" = send me yours.
+---------------------------------------------------------------------------
+local PREFIX = "TWCalls"
+local CODE = { todo = "t", inlog = "l", hold = "h", ready = "r", done = "d" }
+local FROM_CODE = { t = "todo", l = "inlog", h = "hold", r = "ready", d = "done" }
+local party = {} -- "Name" or "Name-Realm" -> { level = n, st = { [delve index] = status } }
+local lastSent, sendPending, lastAsk = nil, nil, 0
+
+local function Channel()
+    return IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT" or IsInGroup() and "PARTY" or nil
+end
+local function SendRaw(msg)
+    local ch = Channel()
+    if ch and C_ChatInfo and C_ChatInfo.SendAddonMessage then pcall(C_ChatInfo.SendAddonMessage, PREFIX, msg, ch) end
+end
+
+-- Send my status when it changed (force: even if not). Quest log events come in bursts, so wait 2s.
+local function SendStatus(force)
+    if not Channel() then lastSent = nil return end
+    if sendPending then
+        if force then sendPending = "force" end
+        return
+    end
+    sendPending = force and "force" or true
+    C_Timer.After(2, function()
+        local forced = sendPending == "force"
+        sendPending = nil
+        if not Channel() then return end
+        ScanLog()
+        local codes = {}
+        for i, d in ipairs(DELVES) do codes[i] = CODE[(Status(d))] or "t" end
+        local msg = ("S|%d|%s"):format(UnitLevel("player"), table.concat(codes))
+        if forced or msg ~= lastSent then
+            lastSent = msg
+            SendRaw(msg)
+        end
+    end)
+end
+
+-- Ask the party for theirs (and send mine). At most every 10s.
+local function AskParty()
+    if not Channel() or GetTime() - lastAsk < 10 then return end
+    lastAsk = GetTime()
+    SendRaw("Q")
+    SendStatus(true)
+end
+
+local function ShortName(who) return (who:match("^[^-]+")) end
+
+-- Forget anyone who left the group.
+local function PruneParty()
+    for who in pairs(party) do
+        if not (IsInGroup() and (UnitInParty(who) or UnitInRaid(who))) then party[who] = nil end
+    end
+end
+
+local function OnAddonMessage(prefix, msg, _, sender)
+    if prefix ~= PREFIX or type(msg) ~= "string" or not sender then return end
+    local who = Ambiguate(sender, "none")
+    if who == UnitName("player") then return end
+    local tag, level, codes = strsplit("|", msg)
+    if tag == "Q" then
+        SendStatus(true)
+    elseif tag == "S" and codes then
+        local st = {}
+        for i = 1, #DELVES do st[i] = FROM_CODE[codes:sub(i, i)] end
+        party[who] = { level = tonumber(level), st = st }
+        ns.Refresh()
+    end
+end
+
+-- Party members in a fixed order (by name), at most MAX_COLS.
+local MAX_COLS = 4
+local function Members()
+    local list = {}
+    for who in pairs(party) do list[#list + 1] = who end
+    table.sort(list)
+    while #list > MAX_COLS do table.remove(list) end
+    return list
+end
+
+local LONG = { todo = "needs to pick it up", inlog = "has it, delve not done yet",
+    hold = "delve done, holding the quest until " .. TW.CALL_HOLD_LEVEL, ready = "delve done, can turn it in",
+    done = "turned in" }
+
+---------------------------------------------------------------------------
 -- Click: the next step for this Call
 ---------------------------------------------------------------------------
+-- Waypoint (and party share) for step 1 or 2. who = the party member it's for (nil: you).
+local function GoTo(d, st, who)
+    if st == "inlog" then
+        -- Step 2: the delve itself.
+        TW.ActivateDelve(setmetatable({ stage = "run", forWho = who }, { __index = d }))
+    elseif d.pickup then
+        -- Head for the quest object, not the delve entrance.
+        local p = d.pickup
+        TW.ActivateDelve(setmetatable({ zone = p[1], x = p[2], y = p[3], pickupWhat = p[4], forWho = who }, { __index = d }))
+    else
+        TW.ActivateDelve(setmetatable({ forWho = who }, { __index = d }))
+    end
+end
+
 local function OnClick(self, btn)
     local d = self.delve
     if btn == "RightButton" then
@@ -165,17 +267,22 @@ local function OnClick(self, btn)
             Print(d.name .. ": turn in now - open your quest log to see where.")
         end
         return
-    elseif st == "inlog" then
-        -- Step 2: the delve itself.
-        TW.ActivateDelve(setmetatable({ stage = "run" }, { __index = d }))
-        return
     end
-    if d.pickup then
-        -- Head for the quest object, not the delve entrance.
-        local p = d.pickup
-        TW.ActivateDelve(setmetatable({ zone = p[1], x = p[2], y = p[3], pickupWhat = p[4] }, { __index = d }))
+    GoTo(d, st)
+end
+
+-- A party member's cell: send them on to their next step (waypoint here, the pin in party chat).
+local function OnMemberClick(self)
+    local d, who = self.delve, self.who
+    local m = who and party[who]
+    local st = m and m.st[self.index]
+    local name = ShortName(who or "?")
+    if st == "todo" or st == "inlog" then
+        GoTo(d, st, name)
+    elseif st then
+        Print(("%s: %s %s - nothing to send."):format(d.name, name, LONG[st]))
     else
-        TW.ActivateDelve(d)
+        Print(("%s: no status from %s yet."):format(d.name, name))
     end
 end
 
@@ -192,6 +299,21 @@ local function PrintCalls()
             for _, o in ipairs(objs) do Print("    " .. o) end
             if #objs == 0 then Print("    |cff888888the game lists no objectives for it|r") end
         end
+    end
+    -- Party members' next steps, from their addon.
+    for _, who in ipairs(Members()) do
+        local m, steps = party[who], { todo = {}, inlog = {}, hold = {}, ready = {} }
+        for i, d in ipairs(DELVES) do
+            local s = steps[m.st[i]]
+            if s then s[#s + 1] = d.name end
+        end
+        local parts = {}
+        for _, k in ipairs({ "todo", "inlog", "ready", "hold" }) do
+            if #steps[k] > 0 then
+                parts[#parts + 1] = ({ todo = "pick up", inlog = "run", ready = "turn in", hold = "holding" })[k] .. ": " .. table.concat(steps[k], ", ")
+            end
+        end
+        Print(("|cff66ccff%s|r (%s): %s"):format(ShortName(who), m.level or "?", #parts > 0 and table.concat(parts, "; ") or "all turned in"))
     end
 end
 
@@ -255,6 +377,35 @@ local function DelveRow(parent, d)
     return b
 end
 
+-- A party member's cell on a row: their next step for this Call. A child of the
+-- window, not the row, so it doesn't fade with your own finished rows.
+local CELL = { todo = "|cffffffffpick|r", inlog = "|cffffd100run|r", hold = "|cff88cc88hold|r",
+    ready = "|cff33ff33turn|r", done = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12|t" }
+local function MemberCell(row, j)
+    local c = CreateFrame("Button", nil, win)
+    c:SetSize(COL_W, ROW_H)
+    c:SetPoint("LEFT", row, "RIGHT", (j - 1) * COL_W, 0)
+    c:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    c.text = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    c.text:SetAllPoints()
+    c.delve, c.index = row.delve, row.index
+    c:SetScript("OnClick", OnMemberClick)
+    c:SetScript("OnEnter", function(self)
+        local m = party[self.who]
+        local st = m and m.st[self.index]
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(("%s%s - %s"):format(ShortName(self.who or "?"), m and m.level and (" (" .. m.level .. ")") or "", self.delve.name))
+        GameTooltip:AddLine(st and LONG[st] or "no status yet", 1, 1, 1)
+        if st == "todo" or st == "inlog" then
+            GameTooltip:AddLine(("Click: waypoint to the %s, and the pin to the party"):format(
+                st == "todo" and "pickup" or "delve entrance"), 0.6, 0.6, 0.6)
+        end
+        GameTooltip:Show()
+    end)
+    c:SetScript("OnLeave", GameTooltip_Hide)
+    return c
+end
+
 local function CreateWindow()
     win = TW.CreateWindow({ name = "TippWorksCallsFrame", title = "Delver's Call Quests", version = ns.VERSION,
         width = WIDTH, db = db })
@@ -273,6 +424,7 @@ local function CreateWindow()
             for _, d in ipairs(list) do
                 local row = DelveRow(win, d)
                 row:SetPoint("TOPLEFT", 10, y)
+                for i, o in ipairs(DELVES) do if o == d then row.index = i end end
                 items[#items + 1] = { row = row }
                 y = y - ROW_H
             end
@@ -281,7 +433,7 @@ local function CreateWindow()
     win.footer = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     win.footer:SetPoint("BOTTOMLEFT", 12, 12)
     win:SetHeight(-y + 40)
-    win:SetScript("OnShow", function() ns.Refresh() end)
+    win:SetScript("OnShow", function() AskParty(); ns.Refresh() end)
 end
 
 local function Counts()
@@ -323,6 +475,42 @@ function ns.Refresh()
         if h then h:SetText(("%s  |cff888888%d/%d|r"):format(h.zone, zoneDone[h.zone] or 0, #h.list)) end
     end
     win.footer:SetText(("Picked up or done: %d/%d  |  done: %d"):format(picked, #DELVES, done))
+
+    -- A column per party member with the addon, headed by their name.
+    local members = Members()
+    local n = #members
+    win:SetWidth(WIDTH + n * COL_W)
+    win.heads = win.heads or {}
+    for j = 1, MAX_COLS do
+        local h = win.heads[j]
+        if j <= n and not h then
+            h = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            h:SetWidth(COL_W)
+            h:SetPoint("TOPLEFT", WIDTH - 10 + (j - 1) * COL_W, win.top - 5)
+            win.heads[j] = h
+        end
+        if h then h:SetText(j <= n and ShortName(members[j]):sub(1, 5) or "") end
+    end
+    for _, it in ipairs(items) do
+        local row = it.row
+        if row then
+            row.cells = row.cells or {}
+            for j = 1, MAX_COLS do
+                local c = row.cells[j]
+                if j <= n and not c then
+                    c = MemberCell(row, j)
+                    row.cells[j] = c
+                end
+                if c and j <= n then
+                    c.who = members[j]
+                    c.text:SetText(CELL[party[c.who].st[c.index]] or "|cff888888?|r")
+                    c:Show()
+                elseif c then
+                    c:Hide()
+                end
+            end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -365,7 +553,7 @@ function TippWorksCalls_OnAddonCompartmentLeave() GameTooltip:Hide() end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
-ev:SetScript("OnEvent", function(self, event, name)
+ev:SetScript("OnEvent", function(self, event, name, ...)
     if event == "ADDON_LOADED" then
         if name ~= ADDON then return end
         self:UnregisterEvent("ADDON_LOADED")
@@ -394,7 +582,21 @@ ev:SetScript("OnEvent", function(self, event, name)
         self:RegisterEvent("QUEST_LOG_UPDATE")
         self:RegisterEvent("QUEST_TURNED_IN")
         self:RegisterEvent("PLAYER_LEVEL_UP")
+        C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+        self:RegisterEvent("CHAT_MSG_ADDON")
+        self:RegisterEvent("GROUP_ROSTER_UPDATE")
+        self:RegisterEvent("PLAYER_ENTERING_WORLD")
+    elseif event == "CHAT_MSG_ADDON" then
+        local prefix, msg, channel, sender = name, ...
+        -- Midnight hides some values from addons; never compare a hidden one.
+        if issecretvalue and (issecretvalue(msg) or issecretvalue(sender)) then return end
+        OnAddonMessage(prefix, msg, channel, sender)
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+        PruneParty()
+        AskParty()
+        ns.Refresh()
     else
+        SendStatus()
         ns.Refresh()
     end
 end)

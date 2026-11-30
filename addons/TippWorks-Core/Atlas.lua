@@ -228,6 +228,11 @@ local function ShareLine(d, pinSet)
     -- Only link the pin we just placed, never a stale one from earlier.
     local link = pinSet and C_Map.GetUserWaypointHyperlink and C_Map.GetUserWaypointHyperlink()
     if link then msg = msg .. " " .. link end
+    -- Sent on for a party member (Delver's Calls): say whose step it is. Kept short:
+    -- with the pin link the line is near chat's 255 characters.
+    if d.forWho then
+        msg = ("%s, next: %s - %s"):format(d.forWho, d.pickupWhat and "pick up the Call" or "run the delve", msg)
+    end
     return msg
 end
 
