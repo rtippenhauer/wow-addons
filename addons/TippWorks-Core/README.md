@@ -17,7 +17,7 @@ AddOns menu by the minimap.
 | `/tw minimap` | Show or hide the minimap button |
 | `/tw version` | Installed TippWorks addons and their versions |
 | `/tw settings` | Open the settings page: Options → AddOns → Tippenhauer Works |
-| `/tw pet` | Hunters: the **Second Pet** panel. Midnight's stable window is missing the Beast Mastery Animal Companion slot, so this panel opens beside the stable (Beast Mastery only) and lists your Call Pets and stabled pets; click one to make it your second pet. `/tw pet list` prints them with slot numbers, `/tw pet second <slot>` sets one. Needs the stable open |
+| `/tw pet` | Hunters: the **Second Pet** panel. Midnight's stable window is missing the Beast Mastery Animal Companion slot, so this panel opens beside the stable (Beast Mastery only) and lists your second pet, Call Pets and stabled pets. Search, pick a family, or group them by family; click a pet to see its 3D model (drag to turn, scroll to zoom), then **Make second pet** (or double-click it). `/tw pet list` prints them with slot numbers, `/tw pet second <slot>` sets one. Needs the stable open |
 
 `/tippworks` works everywhere `/tw` does.
 
