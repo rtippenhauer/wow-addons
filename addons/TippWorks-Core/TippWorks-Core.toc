@@ -2,7 +2,7 @@
 ## Title: |cffe6a23cTippenhauer Works|r - Core
 ## Notes: Shared core for the Tippenhauer Works addons: /tw commands, activity log, minimap launcher.
 ## Author: rtippenhauer (Tippenhauer Works)
-## Version: 1.2.7
+## Version: 1.2.8
 ## X-Website: https://github.com/rtippenhauer/wow-addons
 ## Category: Tippenhauer Works
 ## Group: TippWorks-Core
@@ -19,3 +19,4 @@ Atlas.lua
 Window.lua
 Launcher.lua
 Settings.lua
+Stable.lua
