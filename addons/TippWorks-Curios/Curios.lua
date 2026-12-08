@@ -7,7 +7,7 @@ local TW = TippWorks
 
 -- The running version. WoW only re-reads the .toc on a full restart, so the
 -- number lives here too. Bump both together.
-ns.VERSION = "1.1.1"
+ns.VERSION = "1.1.2"
 ns.Log, ns.Guard, ns.Print = TW.Log, TW.Guard, TW.Printer("Curios")
 
 -- Delve pickups tracked on the panel (matched against map marker names,
@@ -208,11 +208,14 @@ end
 ---------------------------------------------------------------------------
 -- Run state
 ---------------------------------------------------------------------------
--- Object GUIDs look like Creature-0-<server>-<instance>-<zoneUID>-<npc>-<spawn>;
+-- Object GUIDs look like GameObject-0-<server>-<instance>-<zoneUID>-<npc>-<spawn>;
 -- zoneUID is unique to one copy of a delve, so it tells two runs apart.
+-- Only for GameObjects: Atal'Aman's curiosities are creatures, and each of
+-- those has its own server and zoneUID even within one copy, which reset the
+-- list on every new one and threw away everything the party sent.
 local function ZoneOf(guid)
     if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
-    return guid:match("^[^-]+%-%d+%-%d+%-%d+%-(%d+)%-")
+    return guid:match("^GameObject%-%d+%-%d+%-%d+%-(%d+)%-")
 end
 
 -- Party members' curiosities from before we know which copy of the delve we're in (held until
@@ -243,6 +246,11 @@ local function StartRunIfNeeded(fresh)
         ns.CompactCurioRun()
     end
     run.lastSeen = time()
+    if run.zone then -- 1.1.1 could save a creature's zoneUID (Atal'Aman): forget it unless an object has it
+        local keep = false
+        for _, k in ipairs(run.order) do if ZoneOf(k) == run.zone then keep = true break end end
+        if not keep then run.zone = nil end
+    end
 end
 
 -- Drop Labyrinth ghosts kept by a /reload: entries from a no-info marker that no real
